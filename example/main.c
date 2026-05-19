@@ -1,39 +1,63 @@
-
-
-#include <stdio.h>
+#include "cserial.h"
 #include <string.h>
 #include <stdlib.h>
-#include "serial.h"
+#include <stdio.h>
+
+#include <signal.h>
+
+static volatile bool running = true;
+void sigint_cb(int signal)
+{
+    (void)signal;
+    running = false;
+}
+
+void echo_loop(CSerialPort_t port)
+{
+    uint8_t buffer[1048];
+
+    size_t totalEchoed = 0;
+
+    while (running)
+    {
+        const size_t read = SerialPort_read(port,buffer,sizeof(buffer));
+        if (read)
+        {
+            totalEchoed += read;
+            printf("Echoing %zu bytes (total = %zu)\n",read,totalEchoed);
+            SerialPort_write(port,buffer,read);
+        }
+    }
+}
 
 int main(int argc, char const *argv[])
 {
-    if (argc < 3)
+    if (argc != 2)
     {
-        printf("example <port> <msg>\n");
-        return 1;
+        printf("%s <port>\n",argv[0]);
+        return -1;
     }
 
-    SerialParams params = DEFAULT_SERIAL_PARAMS;
-    params.port = (char *)argv[1];
+    signal(SIGINT,sigint_cb);
 
-    SerialPort *port = OpenSerialPort(&params);
-    if (port == NULL)
+    CSerialPort_t port = SerialPort_create();
+
+    CSerialConfig_t config = PortConfig_INIT_DEFAULT;
+    config.baudrate = 115200;
+    config.device = argv[1];
+
+    CSerialError_t err = SerialPort_open(port,&config);
+    if (err == CSERIAL_ERROR_NON)
     {
-        printf("Failed to open: %s\n",params.port);
-        return 1;
+        printf("Opened port: %s\n",config.device);
+        echo_loop(port);
+    }
+    else
+    {
+        printf("Failed to open port: %s\n",config.device);
     }
 
-    printf("Writing: %s\n",argv[2]);
-
-
-    char *pBuff = malloc(strlen(argv[2]) + 2); 
-    sprintf(pBuff,"%s\n\r",argv[2]);
-    WriteToSerialPort(port,pBuff,strlen(pBuff));
-
-    free(pBuff);
-    uint8_t response[255];
-    size_t responseLen = ReadFromSerialPort(port,response,sizeof(response));
-
-    CloseSerialPort(port);
+    printf("Closing port: %s\n",config.device);
+    SerialPort_close(port);
     return 0;
 }
